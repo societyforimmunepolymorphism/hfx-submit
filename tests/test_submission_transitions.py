@@ -7,6 +7,7 @@ from submissions import services
 from submissions.models import Submission
 from submissions.services import GuardFailed, InvalidTransition, NotPermitted
 from submissions.states import TRANSITIONS, Actor, ActorType, State
+from tests.factories import curator_of
 
 pytestmark = pytest.mark.django_db
 S = State
@@ -39,7 +40,7 @@ def agent(u):
 
 
 def curator_actor(u):
-    return Actor(ActorType.CURATOR, str(u.pk))
+    return curator_of(u)  # grants the curator privilege; a human curator session
 
 
 SYSTEM = Actor(ActorType.SYSTEM, "task:test")
@@ -65,6 +66,9 @@ def prepared(owner, frm):
         sub.authorized_by = owner
         sub.authorized_license = sub.license
         sub.authorized_fingerprint = sub.fingerprint()
+        # Steps towards publication also need an independent curator approval (issue #108).
+        sub.approved_by, _ = get_user_model().objects.get_or_create(username="approver")
+        sub.approved_fingerprint = sub.fingerprint()
         sub.save()
     return sub
 

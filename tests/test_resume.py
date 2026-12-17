@@ -26,7 +26,13 @@ def make(owner, state=State.ARCHIVING):
 
 
 def staff(t):
-    return Actor(t, "9")
+    """A staff actor backed by a real account holding the matching privilege (issue #108)."""
+    from django.contrib.auth import get_user_model
+
+    from tests.factories import admin_of, curator_of
+
+    u, _ = get_user_model().objects.get_or_create(username=f"staff-{t}")
+    return curator_of(u) if t == ActorType.CURATOR else admin_of(u)
 
 
 def test_progress_is_idempotent_and_never_overwritten(owner):

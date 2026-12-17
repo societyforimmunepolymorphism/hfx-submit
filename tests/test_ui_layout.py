@@ -4,10 +4,12 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.urls import reverse
 
-from accounts.models import Profile, Role
+from accounts.models import Profile
 from submissions.audit import AuditEvent
 from submissions.models import Submission
 from submissions.states import State
+from tests.factories import LegacyRole as Role
+from tests.factories import give, privileges_for
 
 pytestmark = pytest.mark.django_db
 TOKEN = "zen-secret-token-123"  # noqa: S105
@@ -15,7 +17,8 @@ TOKEN = "zen-secret-token-123"  # noqa: S105
 
 def make_user(name, role=Role.RESEARCHER):
     u = get_user_model().objects.create_user(name)
-    Profile.objects.create(user=u, orcid=f"0000-0000-0000-{u.pk:04d}", role=role, onboarded=True)
+    Profile.objects.create(user=u, orcid=f"0000-0000-0000-{u.pk:04d}", onboarded=True)
+    give(u, *privileges_for(role))
     return u
 
 
@@ -149,12 +152,13 @@ def test_detail_shows_reject_button_to_curator(client):
 
 
 @pytest.mark.parametrize("role", [Role.CURATOR, Role.ADMINISTRATOR])
-def test_new_submission_hidden_for_roles_that_cannot_submit(client, role):
+def test_curators_and_administrators_can_also_submit(client, role):
+    # Privileges are additive (issue #108): everyone with a profile is a researcher.
     login(client, role)
     for name in ("my-submissions", "home"):
         body = client.get(reverse(name), follow=True).content.decode()
-        assert reverse("wizard-start") not in body
-    assert client.post(reverse("wizard-start")).status_code == 403
+        assert reverse("wizard-start") in body
+    assert client.post(reverse("wizard-start")).status_code == 302
 
 
 def test_new_submission_hidden_without_profile(client):

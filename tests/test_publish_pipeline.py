@@ -13,7 +13,8 @@ from accounts import zenodo as connections
 from accounts.models import Profile
 from submissions import archival, jobs, pipeline, reconcile, services
 from submissions.models import Submission
-from submissions.states import Actor, ActorType, State
+from submissions.states import State
+from tests.factories import curator_of
 from tests.test_zenodo_archival import (
     KEY1,
     TOKEN,
@@ -64,7 +65,7 @@ def run_authorize(s, owner):
 
 
 def run_approve(s, curator):
-    return services.approve(s, Actor(ActorType.CURATOR, str(curator.pk)))
+    return services.approve(s, curator_of(curator))
 
 
 @pytest.mark.parametrize("researcher_first", [True, False])
@@ -185,7 +186,7 @@ def test_curator_retry_re_enqueues_the_failed_step(
     s.last_error = "zenodo down"
     s.save()
     with django_capture_on_commit_callbacks(execute=True):
-        services.retry_step(s, Actor(ActorType.CURATOR, str(curator.pk)))
+        services.retry_step(s, curator_of(curator))
     assert calls == [(step, s.pk)]
 
 

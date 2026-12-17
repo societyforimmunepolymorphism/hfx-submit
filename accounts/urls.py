@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import views, zenodo_views
+from . import admin_views, views, zenodo_views
 
 urlpatterns = [
     path("", views.home, name="home"),
@@ -9,6 +9,7 @@ urlpatterns = [
     path("auth/orcid/callback/", views.orcid_callback, name="orcid-callback"),
     path("auth/zenodo/connect/", zenodo_views.zenodo_authorize, name="zenodo-oauth-start"),
     path("auth/zenodo/callback/", zenodo_views.zenodo_callback, name="zenodo-oauth-callback"),
+    path("administration/", admin_views.administration, name="administration"),
     path("onboarding/", views.onboarding, name="onboarding"),
     path("logout/", views.logout_view, name="logout"),
 ]

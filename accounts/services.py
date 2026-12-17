@@ -1,4 +1,10 @@
-"""Account business logic. Views call these; they never touch ORCID tokens."""
+"""Account business logic. Views call these; they never touch ORCID tokens.
+
+Privilege versus capacity (issue #108): an account holds privileges (accounts.privileges), and an
+`Actor` names the capacity in which it performs one call. Every account can act as a researcher.
+`curator_actor` and `administrator_actor` refuse an account without that privilege. The submission
+services check privileges again on every call, so a hand-built `Actor` is not enough.
+"""
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
@@ -8,7 +14,8 @@ from integrations.orcid import OrcidIdentity
 from submissions.states import Actor, ActorType
 
 from .audit import AccountAuditEvent
-from .models import Profile, Role
+from .models import Profile
+from .privileges import GROUP_NAMES, Privilege, group, has_privilege, holders
 
 
 @transaction.atomic
@@ -34,58 +41,95 @@ def complete_onboarding(profile: Profile, display_name: str, email: str) -> Prof
 
 
 def actor_for_user(user, *, human_session: bool) -> Actor:
-    """Map a signed-in account to an Actor from its stored role.
+    """The account acting as a researcher, which every account with a profile may do.
 
-    `human_session` must be True only for an interactive browser session. Researchers are the
-    only role that can authorize, and only with a human session.
+    `human_session` must be True only for an interactive browser session. Only a human
+    researcher session can authorize publication.
     """
-    role = Profile.objects.get(user=user).role
-    actor_type = {
-        Role.RESEARCHER: ActorType.RESEARCHER,
-        Role.CURATOR: ActorType.CURATOR,
-        Role.ADMINISTRATOR: ActorType.ADMINISTRATOR,
-    }[role]
-    return Actor(actor_type, str(user.pk), human_session=human_session)
+    Profile.objects.get(user=user)  # raises Profile.DoesNotExist for an account with no profile
+    return Actor(ActorType.RESEARCHER, str(user.pk), human_session=human_session)
+
+
+def curator_actor(user, *, human_session: bool) -> Actor:
+    """The account acting as a curator. Refused without the curator privilege."""
+    Profile.objects.get(user=user)
+    if not has_privilege(user, Privilege.CURATOR):
+        raise PermissionDenied("curator privilege required")
+    return Actor(ActorType.CURATOR, str(user.pk), human_session=human_session)
+
+
+def administrator_actor(user, *, human_session: bool) -> Actor:
+    """The account acting as an administrator. Refused without the administrator privilege.
+    Administrator authority never includes curator authority."""
+    Profile.objects.get(user=user)
+    if not has_privilege(user, Privilege.ADMINISTRATOR):
+        raise PermissionDenied("administrator privilege required")
+    return Actor(ActorType.ADMINISTRATOR, str(user.pk), human_session=human_session)
 
 
 def actor_for_agent(owner, agent_id: str) -> Actor:
-    """An agent token acts for exactly one researcher account and is never a human session."""
-    if Profile.objects.get(user=owner).role != Role.RESEARCHER:
-        raise PermissionDenied("agents may only act for researcher accounts")
+    """An agent token acts for exactly one account, as a researcher, never as a human session.
+    It has none of its owner's elevated privileges."""
+    Profile.objects.get(user=owner)
     return Actor(ActorType.AGENT, agent_id, on_behalf_of=str(owner.pk))
 
 
-ELEVATED_ROLES = frozenset({Role.CURATOR, Role.ADMINISTRATOR})
+# Recovery path for initial setup and emergencies (`manage.py hfx_privileges`). A person with shell
+# access to the server is already trusted with the database; this makes their changes audited.
+CLI_PREFIX = "cli:"
+
+
+def _check_manager(by: Actor) -> None:
+    if by.type == ActorType.ADMINISTRATOR:
+        if not has_privilege(by.id, Privilege.ADMINISTRATOR):
+            raise PermissionDenied("administrator privilege required")
+        return
+    if by.type == ActorType.SYSTEM and by.id.startswith(CLI_PREFIX):
+        return
+    raise PermissionDenied("only an administrator may change privileges")
 
 
 @transaction.atomic
-def set_role(by: Actor, target: Profile, role: str, *, request_id: str = "") -> Profile:
-    """Only an administrator assigns roles. An administrator cannot demote the last one.
+def set_privilege(
+    by: Actor, target_user, privilege: str, granted: bool, *, request_id: str = ""
+) -> bool:
+    """Grant or revoke one privilege. Returns True if anything changed.
 
-    Every change is written to AccountAuditEvent in the same transaction: `role_grant` when
-    the new role is curator or administrator, otherwise `role_revoke`. Setting the current
-    role again changes nothing and writes nothing.
+    Only an administrator (or the server command line) may do this. The last administrator cannot
+    be removed. Every change writes `privilege_grant` or `privilege_revoke` to the account audit
+    log, in the same transaction, with the administrator, the account, the privilege and the time.
+    Repeating the current state changes nothing and writes nothing.
     """
-    if by.type != ActorType.ADMINISTRATOR:
-        raise PermissionDenied("only an administrator may assign roles")
-    if role not in Role.values:
-        raise ValueError(f"unknown role: {role}")
-    target = Profile.objects.select_for_update().get(pk=target.pk)
-    old = target.role
-    if old == role:
-        return target
-    if old == Role.ADMINISTRATOR:
-        others = Profile.objects.filter(role=Role.ADMINISTRATOR).exclude(pk=target.pk)
-        if not others.exists():
+    _check_manager(by)
+    privilege = Privilege(privilege)
+    Profile.objects.get(user=target_user)
+    # Lock the privilege's group row so two concurrent revocations cannot both pass the
+    # last-administrator check.
+    g = type(group(privilege)).objects.select_for_update().get(name=GROUP_NAMES[privilege])
+    has = g.user_set.filter(pk=target_user.pk).exists()
+    if has == granted:
+        return False
+    if not granted and privilege == Privilege.ADMINISTRATOR:
+        if not holders(Privilege.ADMINISTRATOR).exclude(pk=target_user.pk).exists():
             raise PermissionDenied("cannot remove the last administrator")
-    target.role = role
-    target.save(update_fields=["role"])
+    if granted:
+        g.user_set.add(target_user)
+    else:
+        g.user_set.remove(target_user)
     AccountAuditEvent.objects.create(
-        target_id=target.user_id,
+        target_id=target_user.pk,
         actor_type=by.type,
         actor_id=by.id,
-        action="role_grant" if role in ELEVATED_ROLES else "role_revoke",
-        details={"from_role": old, "to_role": role},
+        action="privilege_grant" if granted else "privilege_revoke",
+        details={"privilege": str(privilege)},
         request_id=request_id,
     )
-    return target
+    return True
+
+
+def grant(by: Actor, target_user, privilege: str, *, request_id: str = "") -> bool:
+    return set_privilege(by, target_user, privilege, True, request_id=request_id)
+
+
+def revoke(by: Actor, target_user, privilege: str, *, request_id: str = "") -> bool:
+    return set_privilege(by, target_user, privilege, False, request_id=request_id)

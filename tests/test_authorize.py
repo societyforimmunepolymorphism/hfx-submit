@@ -7,6 +7,7 @@ from submissions import services
 from submissions.audit import AuditEvent
 from submissions.models import Submission
 from submissions.states import Actor, ActorType, State
+from tests.factories import curator_of
 
 CONFIRM = {"confirm_authority": "on", "confirm_metadata": "on", "confirm_publication": "on"}
 
@@ -111,7 +112,7 @@ def test_wrong_state_refused(client, sub):
 
 def test_curator_approval_first_then_authorize_completes(client, sub):
     curator = get_user_model().objects.create_user("cur", password="x")  # noqa: S106
-    services.approve(sub, Actor(ActorType.CURATOR, str(curator.id)))
+    services.approve(sub, curator_of(curator))
     assert post(client, sub).status_code == 302
     sub.refresh_from_db()
     assert sub.state == State.AUTHORIZED

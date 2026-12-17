@@ -1,0 +1,54 @@
+{% extends "web/base.html" %}
+{% block title %}Administration - HFX Submit{% endblock %}
+{% block content %}
+<h1>Administration</h1>
+<p>Every account is a researcher. Curator and administrator are extra privileges, granted one at a time.
+Administrator does not include curator: an administrator who should review submissions also needs curator.
+Nobody can review their own submission, whatever privileges they hold.</p>
+
+<h2>Accounts</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>ORCID iD</th><th>Curator</th><th>Administrator</th></tr>
+{% for r in rows %}
+<tr>
+<td>{{ r.profile.display_name|default:"(no name)" }}{% if r.is_me %} (you){% endif %}</td>
+<td>{{ r.profile.orcid }}</td>
+<td>
+<form method="post">{% csrf_token %}
+<input type="hidden" name="profile" value="{{ r.profile.pk }}">
+<input type="hidden" name="privilege" value="curator">
+{% if r.curator %}<span class="badge ok">Yes</span>
+<input type="hidden" name="action" value="revoke"><button type="submit" class="secondary small">Remove</button>
+{% else %}<span class="badge">No</span>
+<input type="hidden" name="action" value="grant"><button type="submit" class="small">Grant</button>{% endif %}
+</form>
+</td>
+<td>
+<form method="post">{% csrf_token %}
+<input type="hidden" name="profile" value="{{ r.profile.pk }}">
+<input type="hidden" name="privilege" value="administrator">
+{% if r.administrator %}<span class="badge ok">Yes</span>
+<input type="hidden" name="action" value="revoke"><button type="submit" class="secondary small">Remove</button>
+{% else %}<span class="badge">No</span>
+<input type="hidden" name="action" value="grant"><button type="submit" class="small">Grant</button>{% endif %}
+</form>
+</td>
+</tr>
+{% endfor %}
+</table></div>
+
+<h2>Recent privilege changes</h2>
+{% if events %}
+<div class="table-wrap"><table>
+<tr><th>When (UTC)</th><th>Change</th><th>Account</th><th>By</th></tr>
+{% for e in events %}
+<tr>
+<td>{{ e.timestamp|date:"Y-m-d H:i" }}</td>
+<td>{{ e.action }} {{ e.details.privilege|default:"" }}{% if e.details.to_role %}{{ e.details.from_role }} &rarr; {{ e.details.to_role }}{% endif %}</td>
+<td>{{ e.target.profile|default:e.target_id }}</td>
+<td>{{ e.actor_type }} {{ e.actor_id }}</td>
+</tr>
+{% endfor %}
+</table></div>
+{% else %}<p>No privilege changes recorded.</p>{% endif %}
+{% endblock %}

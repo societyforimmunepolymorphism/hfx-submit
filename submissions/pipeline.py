@@ -84,14 +84,23 @@ def enqueue_next(submission: Submission, *, request_id: str = "") -> str | None:
 
 
 def both_approved(submission: Submission) -> bool:
-    """Researcher authorization and curator approval both bind the current fingerprint."""
+    """Researcher authorization and independent curator approval both bind the current
+    fingerprint (separation of duties, issue #108)."""
+    from . import services
+
     fp = submission.fingerprint()
-    return bool(
+    if not (
         submission.authorized_by_id
         and submission.approved_by_id
         and submission.authorized_fingerprint == fp
         and submission.approved_fingerprint == fp
-    )
+    ):
+        return False
+    try:
+        services.require_separation_of_duties(submission)
+    except services.GuardFailed:
+        return False
+    return True
 
 
 def status(submission: Submission) -> dict:

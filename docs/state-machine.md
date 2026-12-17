@@ -8,8 +8,37 @@ Status: proposed (issue #7). Implementation: M1.
 |---|---|---|
 | Researcher | Authenticated human submitter (ORCID) | Create and edit own drafts, submit for validation, fix issues, **authorize license and publication**, withdraw before publishing |
 | AI agent | Authenticated agent acting for a researcher (R5) | Everything a researcher can do **except** authorize. May request authorization, which the researcher must grant in the UI |
-| Curator | SIP-appointed reviewer | View all submissions, return to fixes, approve or reject, trigger retries of the system steps |
-| Administrator | SIP operator | Manage accounts and roles, view audit log, retry stuck steps. Cannot authorize on a researcher's behalf |
+| Curator | An account with the curator privilege, acting as curator | View all submissions, return **other researchers'** submissions to fixes, approve or reject them, trigger retries of the system steps |
+| Administrator | An account with the administrator privilege, acting as administrator | Grant and revoke privileges, view submissions and audit log read-only, retry stuck steps. No curator authority. Cannot authorize on a researcher's behalf |
+
+These are **capacities**, not exclusive account types (issue #108). Every account acts as a
+researcher for its own work; the curator and administrator privileges are added on top
+(`auth.md`, Privileges). A curator who submits a dataset is the researcher for that submission.
+
+## Separation of duties (issue #108)
+
+Enforced in `submissions.services`, so browser pages, the REST API, background jobs and direct
+service calls all get the same rules:
+
+1. **No self-curation.** The owner of a submission cannot approve it, reject it or return it for
+   fixes, whatever privileges they hold (`_not_own_submission`).
+2. **Two different people.** The researcher who authorizes and the curator who approves are
+   different accounts. `authorize` refuses the approving curator; `approve` refuses the owner and
+   the authorizing researcher.
+3. **Independent approval of the same content.** Publication needs the owner's authorization and
+   another account's curator approval, both of the current fingerprint.
+   `require_separation_of_duties` checks the stored record before `ready_for_review -> authorized`,
+   before `authorized -> archiving`, before `archived -> publishing`, in the archival gate and in the
+   pipeline's `both_approved`. A record that breaks the rules (old data, a hand edit) cannot publish.
+4. **No bypass by privilege.** Curator and administrator actors are checked against the database on
+   every call. Administrator privilege never includes curator authority. Granting curator to an
+   owner later cannot make their own approval valid; revoking curator stops further approvals at once.
+5. **No agent consent.** Agents cannot authorize (human researcher session only) or approve (human
+   curator session only).
+
+Migration `submissions/0003_void_self_approvals` reviewed existing data: a self-approval still in
+review was cleared; one further along was left as it happened and is now blocked by rule 3. Both
+are recorded as `separation_of_duties_review` audit events.
 | System | Background tasks | Run validation, QC, Zenodo and PHYCUS steps. Records itself as the actor in the audit log |
 
 ## States

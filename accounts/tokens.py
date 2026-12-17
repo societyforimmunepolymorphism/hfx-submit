@@ -11,7 +11,7 @@ from django.utils import timezone
 from submissions.states import Actor, ActorType
 
 from .audit import AccountAuditEvent
-from .models import ApiToken, Profile, Role
+from .models import ApiToken, Profile
 
 SCOPE_SUBMISSIONS_READ = "submissions:read"
 SCOPE_SUBMISSIONS_WRITE = "submissions:write"
@@ -49,8 +49,9 @@ def create_token(
     _require_human_researcher(actor)
     if actor.id != str(user.pk):
         raise PermissionDenied("tokens can only be created for yourself")
-    if Profile.objects.get(user=user).role != Role.RESEARCHER:
-        raise PermissionDenied("only researcher accounts can have agent tokens")
+    # Any account may hold agent tokens for its own research (issue #108). The token acts as a
+    # researcher only: it never carries the owner's curator or administrator privileges.
+    Profile.objects.get(user=user)
     name = name.strip()
     if not name or len(name) > 100:
         raise ValidationError("name is required and at most 100 characters")
@@ -105,12 +106,12 @@ def revoke_token(actor: Actor, token: ApiToken, *, request_id: str = "") -> ApiT
 
 
 def lookup(secret: str) -> ApiToken | None:
-    """The usable token for `secret`, else None (unknown, revoked, expired, inactive or
-    non-researcher owner)."""
+    """The usable token for `secret`, else None (unknown, revoked, expired, inactive, or an owner
+    with no profile)."""
     token = ApiToken.objects.select_related("user").filter(token_hash=hash_secret(secret)).first()
     if token is None or not token.is_active or not token.user.is_active:
         return None
-    if not Profile.objects.filter(user=token.user, role=Role.RESEARCHER).exists():
+    if not Profile.objects.filter(user=token.user).exists():
         return None
     now = timezone.now()
     if token.last_used_at is None or now - token.last_used_at > LAST_USED_GRANULARITY:

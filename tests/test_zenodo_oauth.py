@@ -20,12 +20,14 @@ from django.utils import timezone
 from accounts import credentials
 from accounts import zenodo as connections
 from accounts.audit import AccountAuditEvent
-from accounts.models import Profile, Role, ZenodoConnection
+from accounts.models import Profile, ZenodoConnection
 from integrations import zenodo_oauth
 from integrations.zenodo_oauth import OAuthTokens, ZenodoOAuthClient, ZenodoOAuthError
 from submissions import archival, services
 from submissions.models import Submission
 from submissions.states import Actor, ActorType, State
+from tests.factories import LegacyRole as Role
+from tests.factories import give, privileges_for
 from tests.test_zenodo_archival import FakeZenodo, fake_fetch, make_authorized
 
 pytestmark = pytest.mark.django_db
@@ -70,9 +72,8 @@ def valid_orcid(n: int) -> str:
 def make_user(name, role=Role.RESEARCHER, orcid=None):
     user = get_user_model().objects.create_user(name)
     # Primary keys differ between SQLite and PostgreSQL, and archival validates the iD.
-    Profile.objects.create(
-        user=user, orcid=orcid or valid_orcid(user.pk), role=role, onboarded=True
-    )
+    Profile.objects.create(user=user, orcid=orcid or valid_orcid(user.pk), onboarded=True)
+    give(user, *privileges_for(role))
     return user
 
 
@@ -545,8 +546,9 @@ def test_starting_requires_a_post_and_a_signed_in_researcher(owner):
     assert anon.post(reverse("zenodo-oauth-start")).status_code == 302
     assert "/login/" in anon.post(reverse("zenodo-oauth-start"))["Location"]
     assert logged_in(owner).get(reverse("zenodo-oauth-start")).status_code == 405
+    # A curator is also a researcher and connects their own Zenodo account (issue #108).
     curator = make_user("cur", Role.CURATOR)
-    assert logged_in(curator).post(reverse("zenodo-oauth-start")).status_code == 403
+    assert logged_in(curator).post(reverse("zenodo-oauth-start")).status_code == 302
 
 
 def test_start_redirects_to_zenodo_with_a_fresh_random_state_in_the_session(owner):
@@ -696,9 +698,14 @@ def test_callback_requires_login_and_a_code(owner, fake_oauth):
     assert fake_oauth.codes == []
 
 
-def test_a_curator_cannot_complete_the_flow(fake_oauth):
+def test_a_curator_connects_their_own_zenodo_through_oauth(fake_oauth):
     curator = make_user("cur", Role.CURATOR)
-    assert logged_in(curator).get(reverse("zenodo-oauth-callback")).status_code == 403
+    c = logged_in(curator)
+    _, state = start(c)
+    assert callback(c, code=CODE, state=state).status_code == 302
+    conn = stored(curator)
+    assert conn.method == "oauth" and conn.user_id == curator.pk
+    assert connections.token_for_archival(curator, SYSTEM).reveal() == ACCESS
 
 
 def test_page_offers_oauth_first_and_keeps_the_token_fallback(owner, fake_oauth):

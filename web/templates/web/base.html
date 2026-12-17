@@ -21,10 +21,11 @@
 <ul>
 {% if user.is_authenticated %}
 <li><a href="{% url 'home' %}"{% if request.resolver_match.view_name == 'home' %} aria-current="page"{% endif %}>Home</a></li>
-{% if nav_can_submit %}<li><form method="post" action="{% url 'wizard-start' %}">{% csrf_token %}<button type="submit" class="linklike">New submission</button></form></li>{% endif %}
 <li><a href="{% url 'my-submissions' %}"{% if request.resolver_match.view_name == 'my-submissions' %} aria-current="page"{% endif %}>My submissions</a></li>
-<li><a href="{% url 'zenodo-connection' %}"{% if request.resolver_match.view_name == 'zenodo-connection' %} aria-current="page"{% endif %}>Zenodo connection</a></li>
-{% if nav_is_staff %}<li><a href="{% url 'curation:queue' %}"{% if request.resolver_match.view_name == 'curation:queue' %} aria-current="page"{% endif %}>Curation</a></li>{% endif %}
+{% if nav_can_submit %}<li><form method="post" action="{% url 'wizard-start' %}">{% csrf_token %}<button type="submit" class="linklike">New submission</button></form></li>{% endif %}
+<li><a href="{% url 'zenodo-connection' %}"{% if request.resolver_match.view_name == 'zenodo-connection' %} aria-current="page"{% endif %}>Account and integrations</a></li>
+{% if nav_can_view_curation %}<li><a href="{% url 'curation:queue' %}"{% if request.resolver_match.view_name == 'curation:queue' %} aria-current="page"{% endif %}>Curation</a></li>{% endif %}
+{% if nav_is_admin %}<li><a href="{% url 'administration' %}"{% if request.resolver_match.view_name == 'administration' %} aria-current="page"{% endif %}>Administration</a></li>{% endif %}
 {% else %}
 <li><a href="{% url 'login' %}"{% if request.resolver_match.view_name == 'login' %} aria-current="page"{% endif %}>Sign in</a></li>
 {% endif %}
@@ -33,7 +34,7 @@
 {% if user.is_authenticated %}
 <div class="sip-user signin">
 <form method="post" action="{% url 'logout' %}">{% csrf_token %}
-<span>{% if nav_profile %}{{ nav_profile.display_name|default:nav_profile.orcid }}{% else %}{{ user.get_username }}{% endif %}{% if nav_profile %} ({{ nav_profile.get_role_display }}){% endif %}</span>
+<span>{% if nav_profile %}{{ nav_profile.display_name|default:nav_profile.orcid }}{% else %}{{ user.get_username }}{% endif %}{% if nav_profile %} ({{ nav_privileges }}){% endif %}</span>
 <button type="submit" class="secondary small">Sign out</button>
 </form>
 </div>

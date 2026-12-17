@@ -82,10 +82,22 @@ request for PHYCUS on their behalf. Installation tokens are short-lived and mint
 permissions: contents and pull requests write on the PHYCUS submission repository only. The PR
 credits the researcher by ORCID and name in its body. The App is installed on `societyforimmunepolymorphism/phycus`, where it opens the PRs.
 
-## Roles
+## Privileges (issue #108)
 
-Roles (researcher, curator, administrator) are stored on the account and assigned by an
-administrator. Agent access is a separate token type tied to a researcher account (R5).
+One person has one ORCID identity and one account. Every account with a profile is a **researcher**.
+Two privileges are added on top, each granted and revoked on its own:
+
+| Privilege | Grants | Does not grant |
+|---|---|---|
+| (none) researcher | Own submissions, own Zenodo connection, validation, authorizing own submissions, withdrawing, own agent tokens | Anyone else's submissions |
+| Curator | Curation pages; request fixes, reject (with a reason) or approve **other researchers'** submissions; retry failed steps | Curating own submissions |
+| Administrator | Administration page and `manage.py hfx_privileges`; grant and revoke curator and administrator; view curation pages read-only; retry failed steps | Any curator authority |
+
+Curators and administrators keep every researcher capability: they submit, connect Zenodo and
+create agent tokens like anyone else, without switching accounts or roles.
+
+Agent access is a separate token type. A token acts for its owner **as a researcher only**: it
+never carries the owner's curator or administrator privileges and cannot authorize publication.
 
 ## Credential storage
 
@@ -101,10 +113,32 @@ OAuth callback (state and fixed redirect URIs), account takeover through ORCID e
 is the key, not email), confused deputy between researchers (every integration call is scoped to the
 submission owner's credential).
 
-## Role mapping (issue #18)
+## Privileges and capacity in code (issue #108, replaces the single role of issue #18)
 
-`accounts.Profile.role` (`researcher` default, `curator`, `administrator`) is set only by an administrator
-(`accounts.services.set_role`; the last administrator cannot be demoted). `actor_for_user` turns an account
-into a `submissions.states.Actor`; `human_session` must be true only for a browser session.
-`actor_for_agent` builds an agent actor for one researcher account and is never a human session.
-Read-side checks live in `submissions/permissions.py`.
+**Storage.** Each privilege is membership of a standard Django `auth.Group`: `hfx-curators` and
+`hfx-administrators` (`accounts/privileges.py`). Checks read the database every time and never use
+`User.has_perm` or `is_superuser`, so a Django superuser flag or a cached permission confers nothing,
+and a revocation takes effect on the next call.
+
+**Privilege is not capacity.** An `Actor` (`submissions.states`) names the capacity of one call:
+
+| Constructor | Capacity | Refused when |
+|---|---|---|
+| `accounts.services.actor_for_user` | researcher | the account has no profile |
+| `accounts.services.curator_actor` | curator | no curator privilege |
+| `accounts.services.administrator_actor` | administrator | no administrator privilege |
+| `accounts.services.actor_for_agent` | agent for the owner, never human | the owner has no profile |
+
+Browser pages and the REST API act as researcher. The curation pages act as curator (or, for an
+administrator without curator, as read-only administrator). The administration page acts as
+administrator. The submission services re-check privilege on every curator or administrator call
+(`submissions.services.require_privilege`), so a hand-built `Actor` is not enough.
+
+**Changing privileges.** `accounts.services.grant` / `revoke` (`set_privilege`): only an
+administrator, or the server command line (`manage.py hfx_privileges`, recorded as `system`
+`cli:<name>`). The last administrator cannot be removed. Each change writes `privilege_grant` or
+`privilege_revoke` to the account audit log with the administrator, the account, the privilege and
+the time. Earlier `role_grant` and `role_revoke` events are kept.
+
+**Separation of duties.** See `state-machine.md`. Read-side checks live in
+`submissions/permissions.py`.

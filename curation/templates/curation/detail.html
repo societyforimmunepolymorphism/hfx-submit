@@ -26,6 +26,7 @@ Curator approval: {% if s.approved_by_id %}{{ s.approved_at|date:"Y-m-d H:i" }}{
 
 {% if s.last_error %}<h2>Failed step</h2><p>{{ s.last_error }} (attempts: {{ s.attempt_count }})</p>{% endif %}
 
+{% if is_own %}<p class="message warning" role="note">This is your own submission. Another curator must review it; you cannot approve, reject or request fixes here.</p>{% endif %}
 {% if can_review %}
 <h2>Review</h2>
 <div class="actions">

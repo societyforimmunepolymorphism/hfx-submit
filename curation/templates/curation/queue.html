@@ -10,7 +10,7 @@
 <tr>
 <td><a href="{% url 'curation:detail' s.pk %}">{{ s.pk }}</a></td>
 <td>{{ s.metadata.title }}</td>
-<td>{{ s.owner }}</td>
+<td>{{ s.owner }}{% if s.owner_id == me %} <span class="badge info">Your submission: another curator must review it</span>{% endif %}</td>
 <td>{% if s.authorized_by_id %}yes{% else %}no{% endif %}</td>
 <td>{% if s.approved_by_id %}yes{% else %}no{% endif %}</td>
 <td>{{ s.updated_at|date:"Y-m-d H:i" }}</td>

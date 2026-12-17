@@ -2,12 +2,14 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.urls import reverse
 
-from accounts.models import Profile, Role
+from accounts.models import Profile
 from integrations.hfx_tools import HfxResult
 from submissions import datafiles
 from submissions.audit import AuditEvent
 from submissions.models import Submission
 from submissions.states import State
+from tests.factories import LegacyRole as Role
+from tests.factories import give, privileges_for
 
 HX = {"HTTP_HX_REQUEST": "true"}
 
@@ -119,10 +121,12 @@ def test_start_writes_create_audit_event(client, user):
 
 
 @pytest.mark.parametrize("role", [Role.CURATOR, Role.ADMINISTRATOR])
-def test_start_refused_for_non_researcher(client, user, role):
-    Profile.objects.filter(user=user).update(role=role)
-    assert client.post(reverse("wizard-start")).status_code == 403
-    assert Submission.objects.count() == 0 and AuditEvent.objects.count() == 0
+def test_curators_and_administrators_start_their_own_submissions(client, user, role):
+    give(user, *privileges_for(role))
+    assert client.post(reverse("wizard-start")).status_code == 302
+    s = Submission.objects.get()
+    assert s.owner == user
+    assert s.audit_events.get().actor_type == "researcher"
 
 
 def test_start_refused_without_profile(client, user):

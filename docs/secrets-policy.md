@@ -74,6 +74,11 @@ Rotation steps are recorded in an operations runbook once the instance exists.
 - A provider rejecting a token (401 or 403) marks the credential invalid and prompts the user. It
   is not retried indefinitely.
 - An administrator can disable a researcher's credentials and revoke all agent tokens.
+- Privilege changes (curator, administrator) are made on the administration page or with
+  `manage.py hfx_privileges`, never by editing the database, and every change is in the account
+  audit log. The last administrator cannot be removed. Administrator privilege does not confer
+  curator authority, and nobody curates their own submission (`state-machine.md`, Separation of
+  duties). Agent tokens never carry their owner's privileges.
 - Agent tokens are stored as a hash, shown once at creation, expire, and are individually revocable.
 
 ## Incident response

@@ -134,6 +134,7 @@ def _gate(submission: Submission) -> None:
         raise services.GuardFailed("authorization or approval does not match the current content")
     if not submission.authorized_license or submission.authorized_license != submission.license:
         raise services.GuardFailed("authorized license does not match")
+    services.require_separation_of_duties(submission)
 
 
 def _creator(submission: Submission) -> dict:

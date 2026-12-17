@@ -4,6 +4,8 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from accounts.privileges import Privilege, has_privilege
+
 from .audit import AuditEvent
 from .models import Submission
 from .states import (
@@ -64,6 +66,25 @@ def _audit(submission, actor, action, from_state, *, details=None, request_id=""
     )
 
 
+def require_privilege(actor: Actor) -> None:
+    """A curator or administrator actor must hold that privilege now (issue #108).
+
+    Read from the database on every call, so a hand-built Actor, a stale session or a revoked
+    privilege is refused. Other capacities carry no elevated privilege to check."""
+    needed = {
+        ActorType.CURATOR: Privilege.CURATOR,
+        ActorType.ADMINISTRATOR: Privilege.ADMINISTRATOR,
+    }.get(actor.type)
+    if needed and not has_privilege(actor.id, needed):
+        raise NotPermitted(f"{actor.type} privilege required")
+
+
+def _not_own_submission(submission: Submission, actor: Actor) -> None:
+    """Separation of duties 1: nobody curates their own submission."""
+    if actor.id == str(submission.owner_id):
+        raise NotPermitted("a curator cannot review their own submission")
+
+
 def _check_actor(submission: Submission, actor: Actor, allowed: frozenset[ActorType]):
     if actor.type not in allowed:
         raise NotPermitted(f"{actor.type} may not perform this transition")
@@ -72,6 +93,9 @@ def _check_actor(submission: Submission, actor: Actor, allowed: frozenset[ActorT
         raise NotPermitted("researcher is not the submission owner")
     if actor.type == ActorType.AGENT and actor.on_behalf_of != owner:
         raise NotPermitted("agent is not acting for the submission owner")
+    require_privilege(actor)
+    if actor.type == ActorType.CURATOR:
+        _not_own_submission(submission, actor)
 
 
 def _check_guard(submission: Submission, to: State, details: dict):
@@ -99,7 +123,8 @@ def _check_guard(submission: Submission, to: State, details: dict):
         (State.AUTHORIZED, State.ARCHIVING),
         (State.ARCHIVED, State.PUBLISHING),
     }:
-        _require_valid_authorization(submission)
+        # Irreversible steps follow: re-check both parties and their independence here too.
+        _require_valid_authorization(submission, require_approval=True)
     elif (current, to) == (State.ARCHIVING, State.ARCHIVED):
         if details.get("hashes_verified") is not True:
             raise GuardFailed("upload not verified against hashes")
@@ -116,10 +141,25 @@ def _require_valid_authorization(submission: Submission, require_approval: bool 
         raise GuardFailed("authorization missing or fingerprint changed")
     if not submission.authorized_license or submission.authorized_license != submission.license:
         raise GuardFailed("authorized license does not match")
-    if require_approval and (
-        not submission.approved_by_id or submission.approved_fingerprint != fp
-    ):
-        raise GuardFailed("curator approval missing or fingerprint changed")
+    if require_approval:
+        if not submission.approved_by_id or submission.approved_fingerprint != fp:
+            raise GuardFailed("curator approval missing or fingerprint changed")
+        require_separation_of_duties(submission)
+
+
+def require_separation_of_duties(submission: Submission) -> None:
+    """The publication invariants (issue #108), checked from the stored record alone.
+
+    The owner authorized; someone else approved; the two are different people. Called before every
+    step towards publication, so a record made before these rules (or edited by hand) cannot
+    publish. Privileges held today do not matter here: they cannot make a self-approval valid."""
+    owner = submission.owner_id
+    if submission.authorized_by_id != owner:
+        raise GuardFailed("publication must be authorized by the submission owner")
+    if submission.approved_by_id == owner:
+        raise GuardFailed("the owner cannot approve their own submission")
+    if submission.approved_by_id == submission.authorized_by_id:
+        raise GuardFailed("the authorizing researcher and approving curator must differ")
 
 
 def _safe(details: dict) -> dict:
@@ -222,6 +262,8 @@ def authorize(
         raise NotPermitted("authorization requires a human researcher session")
     if actor.id != str(submission.owner_id):
         raise NotPermitted("researcher is not the submission owner")
+    if submission.approved_by_id and str(submission.approved_by_id) == actor.id:
+        raise NotPermitted("the approving curator cannot also authorize")
     if submission.state != State.READY_FOR_REVIEW:
         raise InvalidTransition("authorization is only possible in ready_for_review")
     if not license or license != submission.license:
@@ -244,10 +286,15 @@ def authorize(
 
 @transaction.atomic
 def approve(submission: Submission, actor: Actor, *, request_id: str = "") -> Submission:
-    """Record the curator's approval."""
+    """Record the curator's approval. A human curator session, never the owner or the researcher
+    who authorized it (separation of duties, issue #108)."""
     submission = Submission.objects.select_for_update().get(pk=submission.pk)
-    if actor.type != ActorType.CURATOR:
-        raise NotPermitted("only a curator may approve")
+    if actor.type != ActorType.CURATOR or not actor.human_session:
+        raise NotPermitted("approval requires a human curator session")
+    require_privilege(actor)
+    _not_own_submission(submission, actor)
+    if submission.authorized_by_id and str(submission.authorized_by_id) == actor.id:
+        raise NotPermitted("the authorizing researcher cannot also approve")
     if submission.state != State.READY_FOR_REVIEW:
         raise InvalidTransition("approval is only possible in ready_for_review")
     submission.approved_by_id = int(actor.id)
@@ -266,6 +313,7 @@ def _complete_if_both(submission: Submission, actor: Actor, request_id: str) -> 
         and submission.authorized_fingerprint == fp
         and submission.approved_fingerprint == fp
     ):
+        require_separation_of_duties(submission)
         submission = transition(
             submission, State.AUTHORIZED, actor, request_id=request_id, _internal=True
         )
@@ -412,6 +460,7 @@ def retry_step(submission: Submission, actor: Actor, *, request_id: str = "") ->
     submission = Submission.objects.select_for_update().get(pk=submission.pk)
     if actor.type not in {ActorType.CURATOR, ActorType.ADMINISTRATOR}:
         raise NotPermitted("only a curator or administrator may retry a step")
+    require_privilege(actor)
     _require_system_state(submission)
     if not submission.last_error:
         raise GuardFailed("the step has not failed")

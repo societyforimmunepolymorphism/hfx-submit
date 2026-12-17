@@ -2,10 +2,12 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.urls import reverse
 
-from accounts.models import Profile, Role
+from accounts.models import Profile
 from submissions import services
 from submissions.models import Submission
 from submissions.states import Actor, ActorType, State
+from tests.factories import LegacyRole as Role
+from tests.factories import give, privileges_for
 
 pytestmark = pytest.mark.django_db
 SYSTEM = Actor(ActorType.SYSTEM, "task:test")
@@ -13,7 +15,8 @@ SYSTEM = Actor(ActorType.SYSTEM, "task:test")
 
 def make_user(name, role):
     u = get_user_model().objects.create_user(name)
-    Profile.objects.create(user=u, orcid=f"0000-0000-0000-{u.pk:04d}", role=role)
+    Profile.objects.create(user=u, orcid=f"0000-0000-0000-{u.pk:04d}")
+    give(u, *privileges_for(role))
     return u
 
 

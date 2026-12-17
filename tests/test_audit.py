@@ -7,6 +7,7 @@ from submissions.audit import AuditEvent, AuditLogImmutable, SecretInAuditDetail
 from submissions.models import Submission
 from submissions.services import GuardFailed
 from submissions.states import Actor, ActorType, State
+from tests.factories import curator_of
 
 pytestmark = pytest.mark.django_db
 S = State
@@ -45,9 +46,7 @@ def test_transition_writes_event(owner):
 def test_reason_and_whitelisted_details_recorded_others_dropped(owner):
     curator = get_user_model().objects.create_user("c")
     sub = make(owner, S.READY_FOR_REVIEW)
-    services.transition(
-        sub, S.REJECTED, Actor(ActorType.CURATOR, str(curator.pk)), reason="out of scope"
-    )
+    services.transition(sub, S.REJECTED, curator_of(curator), reason="out of scope")
     assert AuditEvent.objects.get().details == {"reason": "out of scope"}
     sub = make(owner, S.VALIDATING)
     services.transition(
@@ -87,7 +86,7 @@ def test_full_flow_is_logged_in_order(owner):
         details={"validation_passed": True, "individual_level_data_detected": False},
     )
     services.authorize(sub, researcher(owner), license="CC0-1.0")
-    services.approve(sub, Actor(ActorType.CURATOR, str(curator.pk)))
+    services.approve(sub, curator_of(curator))
     services.edit(sub, researcher(owner), license="MIT")
     got = [(e.action, e.from_state, e.to_state) for e in sub.audit_events.all()]
     assert got == [

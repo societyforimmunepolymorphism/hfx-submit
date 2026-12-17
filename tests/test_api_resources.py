@@ -9,17 +9,20 @@ from rest_framework.test import APIClient
 
 from accounts import tokens
 from accounts.audit import AccountAuditEvent
-from accounts.models import ApiToken, Profile, Role
+from accounts.models import ApiToken, Profile
 from submissions.audit import AuditEvent
 from submissions.models import Submission
 from submissions.states import Actor, ActorType, State
+from tests.factories import CURATOR, give, privileges_for
+from tests.factories import LegacyRole as Role
 
 ALL = list(tokens.SCOPES)
 
 
 def make_user(name, orcid, role=Role.RESEARCHER):
     u = get_user_model().objects.create_user(name, password="x")  # noqa: S106
-    Profile.objects.create(user=u, orcid=orcid, role=role)
+    Profile.objects.create(user=u, orcid=orcid)
+    give(u, *privileges_for(role))
     return u
 
 
@@ -93,9 +96,10 @@ def test_token_validation(ada):
     assert c.post("/api/v1/tokens", over, format="json").status_code == 400
 
 
-def test_curator_cannot_have_agent_token(curator):
+def test_curator_creates_an_agent_token_for_their_own_research(curator):
+    # Privileges are additive (issue #108): a curator is also a researcher.
     r = session(curator).post("/api/v1/tokens", {"name": "x", "scopes": ALL}, format="json")
-    assert r.status_code == 403
+    assert r.status_code == 201
 
 
 def test_revoked_token_stops_working(ada):
@@ -119,9 +123,19 @@ def test_expired_token_rejected(ada):
     assert r.json()["error"]["code"] == "authentication_failed"
 
 
-def test_token_of_demoted_owner_rejected(ada):
+def test_token_keeps_working_as_researcher_when_owner_becomes_curator(ada, bob):
+    # Privileges are additive (issue #108): the token still acts for ada as a researcher, and it
+    # gains none of her curator authority.
     c = agent(ada)
-    Profile.objects.filter(user=ada).update(role=Role.CURATOR)
+    give(ada, CURATOR)
+    assert c.get("/api/v1/submissions").status_code == 200
+    theirs = Submission.objects.create(owner=bob, metadata={"title": "B"})
+    assert c.get(f"/api/v1/submissions/{theirs.pk}").status_code == 404
+
+
+def test_token_of_owner_without_profile_rejected(ada):
+    c = agent(ada)
+    Profile.objects.filter(user=ada).delete()
     assert c.get("/api/v1/submissions").status_code == 403
 
 
@@ -185,17 +199,20 @@ def test_researcher_session_can_create(ada):
     assert session(ada).post("/api/v1/submissions", {}, format="json").status_code == 201
 
 
-def test_curator_cannot_create_but_can_read_all(curator, ada):
+def test_curator_uses_the_api_as_a_researcher_for_their_own_work_only(curator, ada):
+    # The API acts in the researcher capacity (issue #108). Curation happens on the curation
+    # pages, so a curator's API session neither lists nor changes other researchers' work.
     s = draft(ada)
     c = session(curator)
-    assert c.post("/api/v1/submissions", {}, format="json").status_code == 403
-    assert [x["id"] for x in c.get("/api/v1/submissions").json()["results"]] == [s.pk]
-    assert c.get(f"/api/v1/submissions/{s.pk}").status_code == 200
-    assert c.get(f"/api/v1/submissions/{s.pk}/events").status_code == 200
+    assert c.post("/api/v1/submissions", {}, format="json").status_code == 201
+    mine = [x["id"] for x in c.get("/api/v1/submissions").json()["results"]]
+    assert s.pk not in mine and len(mine) == 1
+    assert c.get(f"/api/v1/submissions/{s.pk}").status_code == 404
+    assert c.get(f"/api/v1/submissions/{s.pk}/events").status_code == 404
     assert (
-        c.patch(f"/api/v1/submissions/{s.pk}", {"license": "x"}, format="json").status_code == 403
+        c.patch(f"/api/v1/submissions/{s.pk}", {"license": "x"}, format="json").status_code == 404
     )
-    assert c.post(f"/api/v1/submissions/{s.pk}/submit").status_code == 403
+    assert c.post(f"/api/v1/submissions/{s.pk}/submit").status_code == 404
 
 
 def test_list_is_own_only_and_filters_state(ada, bob):

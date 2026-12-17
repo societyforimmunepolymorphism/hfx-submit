@@ -71,6 +71,24 @@ Generate secrets with `python3 -c "import secrets; print(secrets.token_urlsafe(5
 Use a different value for each secret. Until the production ORCID app is registered, keep
 `ORCID_BASE_URL` on the sandbox.
 
+## Privileges: first administrator and curators (issue #108)
+
+Every account is a researcher. Curator and administrator are added on top, one at a time. Once an
+administrator exists, use the **Administration** page. For the first administrator, or to recover
+when nobody can sign in as one, use the command line on the server:
+
+```
+cd /srv/hfx-submit
+docker compose exec web python manage.py hfx_privileges list
+docker compose exec web python manage.py hfx_privileges grant administrator --orcid 0000-0000-0000-0000 --by martin
+docker compose exec web python manage.py hfx_privileges grant curator --orcid 0000-0000-0000-0000 --by martin
+```
+
+The person signs in once first, so the account exists. Every change is in the account audit log
+(`cli:<name>` for the command line). The last administrator cannot be removed. Administrator does
+not include curator. A curator never reviews their own submission, so a single person cannot take a
+dataset to publication alone: a second curator must approve it.
+
 ## Zenodo OAuth applications (issue #23)
 
 One application per Zenodo server, registered by the operator. Agents never see these secrets.

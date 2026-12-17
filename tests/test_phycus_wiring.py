@@ -11,8 +11,9 @@ from accounts.models import Profile
 from submissions import archival, jobs, phycus, phycus_pr, pipeline, services
 from submissions.audit import AuditEvent
 from submissions.models import Submission
-from submissions.states import Actor, ActorType, State
+from submissions.states import State
 from tests import test_phycus_pr as gh
+from tests.factories import curator_of
 from tests.test_phycus_pr import HFX_ID, INSTALL_TOKEN, FakeGitHub, make_published
 from tests.test_zenodo_archival import (
     KEY1,
@@ -71,7 +72,7 @@ def test_authorized_and_approved_runs_through_to_published(
     curator = get_user_model().objects.get(username="curator")
     with django_capture_on_commit_callbacks(execute=True):
         s = services.authorize(s, researcher(owner), license="CC0-1.0", request_id="r")
-        s = services.approve(s, Actor(ActorType.CURATOR, str(curator.pk)))
+        s = services.approve(s, curator_of(curator))
 
     s.refresh_from_db()
     assert s.state == State.PUBLISHED
